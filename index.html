@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <link rel="icon" href="https://cdn-icons-png.flaticon.com/512/2907/2907150.png">
+    <title>我的生活助手 (v8.0 重生版)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#334155', // Slate-700
+                        secondary: '#94a3b8', // Slate-400
+                        bg: '#f3f4f6', // Gray-100
+                        card: '#ffffff',
+                    },
+                    boxShadow: {
+                        'soft': '0 4px 20px -2px rgba(0, 0, 0, 0.05)',
+                        'card': '0 1px 3px rgba(0,0,0,0.05), 0 1px 2px rgba(0,0,0,0.1)'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f3f4f6; color: #334155; -webkit-tap-highlight-color: transparent; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        [v-cloak] { display: none !important; }
+        .tab-active { color: #0f172a; transform: translateY(-2px); }
+        .tab-inactive { color: #94a3b8; }
+        /* 載入動畫 */
+        .spinner { border: 3px solid #f3f3f3; border-top: 3px solid #3b82f6; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        /* 卡片過渡 */
+        .list-enter-active, .list-leave-active { transition: all 0.4s ease; }
+        .list-enter-from, .list-leave-to { opacity: 0; transform: translateY(10px); }
+    </style>
+</head>
+<body class="h-screen flex justify-center overflow-hidden">
+
+    <div id="boot-screen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white transition-opacity duration-500">
+        <div class="spinner mb-4"></div>
+        <p class="text-xs text-gray-400 tracking-widest font-bold">SYSTEM LOADING</p>
+    </div>
+
+    <div id="app" v-cloak class="w-full max-w-md h-full bg-gray-50 flex flex-col relative shadow-2xl mx-auto">
+        
+        <header class="px-6 pt-10 pb-4 bg-white sticky top-0 z-10 shadow-sm flex justify-between items-end">
+            <div>
+                <h1 class="text-2xl font-extrabold text-slate-800 tracking-tight">{{ currentTabTitle }}</h1>
+                <div class="text-xs text-slate-400 font-medium mt-1">{{ todayDate }}</div>
+            </div>
+            <div class="flex items-center gap-2 px-3 py-1.5 bg-slate-50 rounded-full border border-slate-100">
+                <div :class="['w-2 h-2 rounded-full', syncStatus === 'online' ? 'bg-green-500' : 'bg-red-500']"></div>
+                <span class="text-[10px] font-bold text-slate-400">{{ syncStatusText }}</span>
+            </div>
+        </header>
+
+        <main class="flex-1 overflow-y-auto p-5 pb-32 space-y-6 no-scrollbar">
+
+            <div v-if="currentTab === 'calendar'" class="space-y-5">
+                <div class="bg-white p-5 rounded-3xl shadow-soft">
+                    <div class="flex justify-between items-center mb-4 px-2">
+                        <button @click="changeMonth(-1)" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-50 text-slate-400">‹</button>
+                        <span class="text-lg font-bold text-slate-700">{{ year }}年 {{ month }}月</span>
+                        <button @click="changeMonth(1)" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-50 text-slate-400">›</button>
+                    </div>
+                    <div class="grid grid-cols-7 text-center text-xs text-slate-300 font-bold mb-2"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+                    <div class="grid grid-cols-7 text-center gap-y-2">
+                        <div v-for="b in firstDayOfMonth" class="h-10"></div>
+                        <div v-for="d in daysInMonth" :key="d" @click="selectDate(d)" 
+                             :class="['h-10 w-10 mx-auto flex flex-col items-center justify-center rounded-xl transition relative cursor-pointer', 
+                                      selectedDate === d ? 'bg-slate-800 text-white shadow-lg' : 'text-slate-600 hover:bg-slate-50',
+                                      getHoliday(d) ? 'text-red-500' : '']">
+                            <span class="text-sm font-bold">{{ d }}</span>
+                            <div v-if="hasTask(d)" class="w-1 h-1 rounded-full mt-0.5" :class="selectedDate===d?'bg-white':'bg-blue-400'"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <h3 class="text-sm font-bold text-slate-500 mb-3 px-1 flex items-center gap-2">
+                        {{ month }}月{{ selectedDate }}日 
+                        <span v-if="getHoliday(selectedDate)" class="text-[10px] bg-red-100 text-red-500 px-2 py-0.5 rounded-full">{{ getHoliday(selectedDate) }}</span>
+                    </h3>
+                    
+                    <div class="bg-white p-3 rounded-2xl shadow-card border border-slate-100 mb-4 space-y-2">
+                        <div class="flex gap-2">
+                            <input v-model="calForm.title" placeholder="事項..." class="flex-1 bg-slate-50 p-3 rounded-xl text-sm outline-none font-bold">
+                            <input v-model="calForm.who" placeholder="誰?" class="w-16 bg-slate-50 p-3 rounded-xl text-sm outline-none text-center">
+                        </div>
+                        <div class="flex gap-2">
+                            <div class="flex items-center gap-1 bg-slate-50 px-3 rounded-xl flex-1">
+                                <select v-model="calForm.hour" class="bg-transparent py-3 text-sm outline-none"><option value="" disabled>時</option><option v-for="h in 24" :value="(h-1).toString().padStart(2,'0')">{{(h-1).toString().padStart(2,'0')}}</option></select>
+                                <span class="text-slate-300">:</span>
+                                <select v-model="calForm.minute" class="bg-transparent py-3 text-sm outline-none"><option value="" disabled>分</option><option v-for="m in 12" :value="((m-1)*5).toString().padStart(2,'0')">{{((m-1)*5).toString().padStart(2,'0')}}</option></select>
+                            </div>
+                            <button @click="addCalendarEvent" class="bg-slate-800 text-white px-6 rounded-xl font-bold text-sm shadow-md active:scale-95 transition">新增</button>
+                        </div>
+                    </div>
+
+                    <div v-if="getSelectedDateTasks.length === 0" class="text-center py-10 text-slate-300 text-xs">今日沒有行程</div>
+                    <div class="space-y-3">
+                        <div v-for="task in getSelectedDateTasks" :key="task.id" class="bg-white p-4 rounded-2xl shadow-card flex items-center gap-4">
+                            <div class="text-xs font-bold text-slate-400 min-w-[3rem] text-center bg-slate-50 py-1 rounded">{{ task.time }}</div>
+                            <div class="flex-1">
+                                <div class="text-sm font-bold text-slate-700">{{ task.title }}</div>
+                                <div v-if="task.who" class="text-[10px] text-blue-500 mt-0.5">@{{ task.who }}</div>
+                            </div>
+                            <button @click="deleteTask(task, calendarEvents)" class="w-8 h-8 flex items-center justify-center text-slate-300 hover:text-red-400">×</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div v-if="currentTab === 'tasks'" class="space-y-5">
+                <div class="bg-white p-1.5 rounded-2xl shadow-soft flex gap-1">
+                    <button @click="taskSubTab='shopping'" :class="['flex-1 py-3 rounded-xl text-xs font-bold transition-all', taskSubTab==='shopping'?'bg-orange-500 text-white shadow-md':'text-slate-400 hover:bg-slate-50']">🛒 購物清單</button>
+                    <button @click="taskSubTab='todo'" :class="['flex-1 py-3 rounded-xl text-xs font-bold transition-all', taskSubTab==='todo'?'bg-slate-800 text-white shadow-md':'text-slate-400 hover:bg-slate-50']">📝 待辦事項</button>
+                </div>
+
+                <div v-if="taskSubTab === 'shopping'" class="space-y-4">
+                    <div class="bg-white p-4 rounded-3xl shadow-card space-y-3 border-l-4 border-orange-400">
+                        <input v-model="shopForm.text" @keyup.enter="addShopItem" placeholder="要買什麼..." class="w-full bg-slate-50 p-3 rounded-xl text-sm outline-none font-bold">
+                        <div class="flex gap-2">
+                            <input v-model="shopForm.location" placeholder="地點 (例如: 超市)" class="flex-1 bg-slate-50 p-3 rounded-xl text-xs outline-none">
+                            <button @click="addShopItem" class="bg-orange-400 text-white w-12 rounded-xl text-xl font-bold flex items-center justify-center shadow-md">+</button>
+                        </div>
+                    </div>
+                    <div class="space-y-2">
+                        <transition-group name="list">
+                            <div v-for="(item, i) in shoppingList" :key="i" class="bg-white p-4 rounded-2xl shadow-card flex items-center gap-3">
+                                <div @click="item.bought = !item.bought" :class="['w-6 h-6 rounded-full border-2 flex items-center justify-center cursor-pointer transition', item.bought ? 'bg-orange-400 border-orange-400' : 'border-slate-200']">
+                                    <svg v-if="item.bought" class="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>
+                                </div>
+                                <div class="flex-1">
+                                    <div :class="['text-sm font-bold', item.bought ? 'text-slate-300 line-through' : 'text-slate-700']">{{ item.text }}</div>
+                                    <div v-if="item.location" class="text-[10px] text-orange-400">{{ item.location }}</div>
+                                </div>
+                                <button @click="shoppingList.splice(i, 1)" class="text-slate-300 hover:text-red-400 p-2">×</button>
+                            </div>
+                        </transition-group>
+                    </div>
+                </div>
+
+                <div v-if="taskSubTab === 'todo'" class="space-y-4">
+                    <div class="bg-white p-4 rounded-3xl shadow-card space-y-3 border-l-4 border-slate-800">
+                        <input v-model="todoForm.text" @keyup.enter="addTodo" placeholder="待辦事項..." class="w-full bg-slate-50 p-3 rounded-xl text-sm outline-none font-bold">
+                        <div class="flex gap-2">
+                            <input v-model="todoForm.who" placeholder="負責人" class="flex-1 bg-slate-50 p-3 rounded-xl text-xs outline-none">
+                            <button @click="addTodo" class="bg-slate-800 text-white w-12 rounded-xl text-xl font-bold flex items-center justify-center shadow-md">+</button>
+                        </div>
+                    </div>
+                    <div class="space-y-2">
+                        <transition-group name="list">
+                            <div v-for="(item, i) in todos" :key="i" class="bg-white p-4 rounded-2xl shadow-card flex items-center gap-3">
+                                <div @click="item.done = !item.done" :class="['w-6 h-6 rounded-lg border-2 flex items-center justify-center cursor-pointer transition', item.done ? 'bg-emerald-500 border-emerald-500' : 'border-slate-200']">
+                                    <svg v-if="item.done" class="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>
+                                </div>
+                                <div class="flex-1">
+                                    <div :class="['text-sm font-bold', item.done ? 'text-slate-300 line-through' : 'text-slate-700']">{{ item.text }}</div>
+                                    <div class="flex gap-2 mt-1">
+                                        <span v-if="item.who" class="text-[10px] bg-slate-100 px-1.5 rounded text-slate-500">{{ item.who }}</span>
+                                        <button @click="item.count++" class="text-[10px] text-amber-600 bg-amber-50 px-2 rounded font-bold">打卡 {{ item.count }}</button>
+                                    </div>
+                                </div>
+                                <button @click="todos.splice(i, 1)" class="text-slate-300 hover:text-red-400 p-2">×</button>
+                            </div>
+                        </transition-group>
+                    </div>
+                </div>
+            </div>
+
+            <div v-if="currentTab === 'recipe'" class="space-y-5">
+                <div class="flex gap-3 overflow-x-auto pb-1">
+                    <button @click="recipeFilter='main'" :class="['px-6 py-2.5 rounded-full text-xs font-bold whitespace-nowrap transition-all shadow-sm', recipeFilter==='main'?'bg-pink-500 text-white shadow-pink-200':'bg-white text-slate-400']">🍜 主食</button>
+                    <button @click="recipeFilter='dessert'" :class="['px-6 py-2.5 rounded-full text-xs font-bold whitespace-nowrap transition-all shadow-sm', recipeFilter==='dessert'?'bg-pink-500 text-white shadow-pink-200':'bg-white text-slate-400']">🍰 甜品</button>
+                </div>
+
+                <div class="relative">
+                    <input v-model="recipeSearch" placeholder="搜尋我的食譜..." class="w-full bg-white p-4 pl-12 rounded-2xl shadow-card outline-none text-sm font-medium">
+                    <span class="absolute left-4 top-4 text-slate-300 text-lg">🔍</span>
+                </div>
+
+                <button @click="showRecipeAdd = !showRecipeAdd" class="w-full bg-white border-2 border-dashed border-pink-200 text-pink-400 py-3 rounded-2xl text-sm font-bold hover:bg-pink-50 transition">+ 新增食譜</button>
+
+                <div v-if="showRecipeAdd" class="bg-white p-5 rounded-3xl shadow-soft space-y-4 animate-fade-in border-l-4 border-pink-400">
+                    <h3 class="text-sm font-bold text-slate-700">新食譜資料</h3>
+                    <input v-model="recipeForm.title" placeholder="食譜名稱" class="w-full bg-slate-50 p-3 rounded-xl text-sm outline-none font-bold">
+                    <input v-model="recipeForm.videoUrl" placeholder="IG 或 YouTube 連結 (自動抓封面)" class="w-full bg-slate-50 p-3 rounded-xl text-xs outline-none">
+                    
+                    <div v-if="recipeForm.previewUrl || recipeForm.tempImages.length" class="flex gap-2 overflow-x-auto pb-2">
+                        <img v-if="recipeForm.previewUrl" :src="recipeForm.previewUrl" class="w-20 h-20 rounded-xl object-cover border border-pink-100">
+                        <div v-for="(img, i) in recipeForm.tempImages" class="relative w-20 h-20 shrink-0"><img :src="img" class="w-full h-full object-cover rounded-xl border"><button @click="recipeForm.tempImages.splice(i,1)" class="absolute -top-1 -right-1 bg-red-500 text-white rounded-full w-4 h-4 text-[9px]">×</button></div>
+                    </div>
+
+                    <textarea v-model="recipeForm.content" placeholder="食材與步驟..." class="w-full h-24 bg-slate-50 p-3 rounded-xl text-sm outline-none resize-none"></textarea>
+                    
+                    <div class="flex gap-2">
+                        <label class="flex-1 bg-pink-50 text-pink-500 py-3 rounded-xl text-center text-xs font-bold cursor-pointer">📷 上傳照片<input type="file" @change="handleRecipeImages" multiple class="hidden"></label>
+                        <button @click="addRecipe" class="flex-1 bg-pink-500 text-white py-3 rounded-xl text-xs font-bold shadow-md">保存</button>
+                    </div>
+                </div>
+
+                <div class="space-y-3">
+                    <div v-for="item in filteredRecipes" :key="item.id" @click="openRecipeModal(item)" class="bg-white p-3 rounded-2xl shadow-card flex gap-4 cursor-pointer hover:shadow-md transition border border-transparent hover:border-pink-100">
+                        <div class="w-24 h-24 bg-slate-100 rounded-xl overflow-hidden shrink-0 relative">
+                            <img v-if="item.images.length" :src="item.images[0]" class="w-full h-full object-cover">
+                            <div v-else-if="item.videoUrl && item.videoUrl.includes('instagram')" class="w-full h-full flex items-center justify-center bg-gradient-to-tr from-yellow-400 via-red-500 to-purple-500 text-white text-3xl">📸</div>
+                            <div v-else-if="item.videoUrl" class="w-full h-full flex items-center justify-center bg-red-500 text-white text-3xl">▶</div>
+                            <span v-else class="w-full h-full flex items-center justify-center text-2xl">🍲</span>
+                        </div>
+                        <div class="flex-1 py-1 min-w-0">
+                            <h4 class="text-base font-bold text-slate-800 mb-1 truncate">{{ item.title }}</h4>
+                            <div class="flex items-center gap-2 mb-2">
+                                <span class="text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{{ item.type==='main'?'主食':'甜品' }}</span>
+                                <span v-if="item.videoUrl" class="text-[10px] text-pink-500 font-bold flex items-center gap-1">🎥 影片</span>
+                            </div>
+                            <p class="text-xs text-slate-400 line-clamp-2 leading-relaxed">{{ item.content }}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div v-if="currentTab === 'edu'" class="space-y-5">
+                <div class="bg-white p-5 rounded-3xl shadow-soft border-l-4 border-sky-400 space-y-3">
+                    <textarea v-model="eduForm.text" placeholder="紀錄孩子今天的狀況..." class="w-full h-24 bg-slate-50 p-4 rounded-xl text-sm outline-none resize-none"></textarea>
+                    <div class="flex gap-2">
+                        <label class="flex-1 bg-sky-50 text-sky-600 py-3 rounded-xl text-center text-xs font-bold cursor-pointer">📷 照片<input type="file" @change="handleEduImage" class="hidden"></label>
+                        <button @click="addEduNote" class="flex-1 bg-sky-500 text-white py-3 rounded-xl text-xs font-bold shadow-md">發佈</button>
+                    </div>
+                </div>
+                <div v-for="(item, i) in eduList" :key="i" class="bg-white p-5 rounded-3xl shadow-card space-y-3">
+                    <p class="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">{{ item.content }}</p>
+                    <img v-if="item.type==='image'" :src="item.content" class="w-full rounded-2xl">
+                    <div class="flex justify-between items-center pt-2 border-t border-slate-50">
+                        <span class="text-[10px] text-slate-400">{{ item.date }}</span>
+                        <button @click="eduList.splice(i, 1)" class="text-xs text-red-300 hover:text-red-500 px-2">刪除</button>
+                    </div>
+                </div>
+            </div>
+
+            <div v-if="currentTab === 'book'" class="space-y-5">
+                <div class="grid grid-cols-2 gap-3">
+                    <div @click="bookFilter=bookFilter==='Kobe'?'all':'Kobe'" :class="['p-4 rounded-3xl text-center shadow-card border-b-4 cursor-pointer transition', bookFilter==='Kobe'?'bg-indigo-50 border-indigo-500':'bg-white border-white']">
+                        <div class="text-xs text-slate-400 font-bold mb-1">Kobe 讀了</div>
+                        <div class="text-2xl font-black text-indigo-600">{{ stats.kobe }} <span class="text-xs font-normal">本</span></div>
+                    </div>
+                    <div @click="bookFilter=bookFilter==='Luka'?'all':'Luka'" :class="['p-4 rounded-3xl text-center shadow-card border-b-4 cursor-pointer transition', bookFilter==='Luka'?'bg-teal-50 border-teal-500':'bg-white border-white']">
+                        <div class="text-xs text-slate-400 font-bold mb-1">Luka 讀了</div>
+                        <div class="text-2xl font-black text-teal-600">{{ stats.luka }} <span class="text-xs font-normal">本</span></div>
+                    </div>
+                </div>
+
+                <div class="relative">
+                    <input v-model="localBookSearch" placeholder="搜尋已讀書單..." class="w-full bg-white p-4 pl-12 rounded-2xl shadow-card outline-none text-sm font-medium">
+                    <span class="absolute left-4 top-4 text-slate-300 text-lg">🔍</span>
+                </div>
+
+                <div class="bg-white p-5 rounded-3xl shadow-soft border-l-4 border-indigo-500 space-y-4">
+                    <div class="flex gap-2">
+                        <input v-model="bookForm.searchText" @keyup.enter="searchBooks" placeholder="輸入書名搜尋 (Google Books)..." class="flex-1 bg-slate-50 p-3 rounded-xl text-sm outline-none font-bold">
+                        <button @click="searchBooks" class="bg-indigo-600 text-white px-5 rounded-xl font-bold text-xs shadow-md">
+                            <span v-if="isSearching" class="animate-spin inline-block mr-1">C</span> 搜書
+                        </button>
+                    </div>
+
+                    <div v-if="searchResults.length > 0" class="bg-slate-50 p-2 rounded-xl max-h-60 overflow-y-auto space-y-2 border border-slate-200">
+                        <div v-for="book in searchResults" :key="book.id" @click="selectBook(book)" class="flex gap-3 bg-white p-3 rounded-xl cursor-pointer items-center border border-transparent hover:border-indigo-300 transition shadow-sm">
+                            <img :src="book.cover || 'https://via.placeholder.com/50x70?text=No+Cover'" class="w-10 h-14 object-cover rounded shadow">
+                            <div class="flex-1 min-w-0">
+                                <div class="text-xs font-bold text-slate-800 leading-tight mb-1 line-clamp-1">{{book.title}}</div>
+                                <div class="text-[10px] text-slate-400 truncate">{{book.author}}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div v-if="bookForm.title" class="p-4 bg-indigo-50 rounded-2xl animate-fade-in border border-indigo-100">
+                        <div class="flex gap-4 mb-4">
+                            <img :src="bookForm.tempCover || 'https://via.placeholder.com/60x80'" class="w-14 h-20 rounded-lg shadow-md object-cover">
+                            <div class="flex-1">
+                                <div class="font-bold text-sm text-indigo-900 leading-snug mb-2 line-clamp-2">{{bookForm.title}}</div>
+                                <button @click="clearBookForm" class="text-[10px] text-red-400 bg-white px-2 py-1 rounded border border-red-100">取消重選</button>
+                            </div>
+                        </div>
+                        <div class="flex gap-2 mb-3">
+                            <button @click="toggleReader('Kobe')" :class="['flex-1 py-2 rounded-xl text-xs font-bold transition', bookForm.readers.includes('Kobe')?'bg-indigo-600 text-white shadow':'bg-white text-slate-400 border']">Kobe</button>
+                            <button @click="toggleReader('Luka')" :class="['flex-1 py-2 rounded-xl text-xs font-bold transition', bookForm.readers.includes('Luka')?'bg-teal-500 text-white shadow':'bg-white text-slate-400 border']">Luka</button>
+                        </div>
+                        <button @click="addBook" class="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold text-sm shadow-md active:scale-95 transition">加入閱讀存摺</button>
+                    </div>
+                </div>
+
+                <div class="space-y-3">
+                    <div v-for="book in filteredBooks" :key="book.id" class="bg-white p-4 rounded-2xl shadow-card flex gap-4 relative border border-transparent hover:border-indigo-100 transition">
+                        <div class="w-16 h-24 rounded-lg overflow-hidden shrink-0 bg-slate-100 shadow-md">
+                            <img :src="book.cover || 'https://via.placeholder.com/60x80?text=Book'" class="w-full h-full object-cover">
+                        </div>
+                        <div class="flex-1 py-1 min-w-0 flex flex-col justify-center">
+                            <h4 class="font-bold text-slate-800 text-sm leading-tight mb-2 line-clamp-2">{{ book.title }}</h4>
+                            <div class="text-[10px] text-slate-400 mb-2">登錄於 {{ book.date }}</div>
+                            <div class="flex gap-1">
+                                <span v-for="r in book.readers" :class="['px-2 py-0.5 rounded text-[10px] font-bold text-white', r==='Kobe'?'bg-indigo-500':'bg-teal-500']">{{ r }}</span>
+                            </div>
+                        </div>
+                        <button @click="deleteBook(book)" class="absolute top-3 right-3 text-slate-300 hover:text-red-400 p-1 text-lg">×</button>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+
+        <nav class="sticky bottom-0 w-full bg-white/90 backdrop-blur-md border-t border-slate-100 px-4 py-3 flex justify-between items-center z-20 pb-6 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.02)]">
+            <button v-for="tab in ['calendar', 'tasks', 'recipe', 'edu', 'book']" @click="currentTab = tab" 
+                    :class="['flex flex-col items-center gap-1 transition-all duration-300 w-1/5', currentTab === tab ? 'tab-active scale-105' : 'tab-inactive scale-95']">
+                <div :class="['text-2xl mb-0.5 filter drop-shadow-sm', currentTab === tab ? 'grayscale-0' : 'grayscale opacity-60']">
+                    {{ {'calendar':'📅','tasks':'📝','recipe':'🍳','edu':'🎓','book':'📖'}[tab] }}
+                </div>
+                <span class="text-[10px] font-bold tracking-wide">{{ {'calendar':'日曆','tasks':'任務','recipe':'食譜','edu':'教養','book':'閱讀'}[tab] }}</span>
+            </button>
+        </nav>
+
+        <div v-if="showRecipeModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm transition-opacity">
+            <div class="bg-white w-full max-w-md max-h-[85vh] rounded-3xl overflow-hidden flex flex-col shadow-2xl">
+                <div class="flex-1 overflow-y-auto bg-white no-scrollbar">
+                    <div class="w-full bg-black relative min-h-[250px] flex items-center justify-center">
+                        <iframe v-if="recipeInView.embedUrl" :src="recipeInView.embedUrl" class="w-full h-full absolute inset-0" frameborder="0" allowfullscreen></iframe>
+                        <a v-else-if="recipeInView.igLink" :href="recipeInView.igLink" target="_blank" class="flex flex-col items-center justify-center text-white bg-gradient-to-tr from-yellow-500 via-red-500 to-purple-600 w-full h-full absolute inset-0">
+                            <span class="text-4xl mb-2">📸</span>
+                            <span class="font-bold text-sm">點擊開啟 Instagram</span>
+                        </a>
+                        <img v-else-if="recipeInView.images.length" :src="recipeInView.images[0]" class="w-full h-full object-contain bg-black">
+                        <div v-else class="text-white text-4xl">🍲</div>
+                        <button @click="showRecipeModal=false" class="absolute top-4 right-4 bg-black/50 text-white w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-sm">×</button>
+                    </div>
+                    <div class="p-6">
+                        <div class="flex items-center justify-between mb-4">
+                            <h2 class="text-xl font-bold text-slate-800">{{recipeInView.title}}</h2>
+                            <span class="text-xs bg-slate-100 text-slate-500 px-3 py-1 rounded-full font-bold">{{recipeInView.type}}</span>
+                        </div>
+                        <p class="text-sm text-slate-600 leading-loose whitespace-pre-wrap">{{recipeInView.content}}</p>
+                    </div>
+                </div>
+                <div class="p-4 border-t flex gap-3 bg-slate-50">
+                    <button @click="deleteRecipe(recipeInView)" class="flex-1 py-3 text-red-500 font-bold bg-white border border-red-100 rounded-xl">刪除</button>
+                    <button @click="showRecipeModal=false" class="flex-1 py-3 bg-slate-800 text-white font-bold rounded-xl">關閉</button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const { createApp, ref, computed, reactive, watch, toRaw, nextTick } = Vue;
+
+        // Firebase 初始化 (請確認此 Config 為最新)
+        const firebaseConfig = { apiKey: "AIzaSyBm-HP5HO5cCbT7ciiye5ZzoMW5BDa6_EI", authDomain: "my-family-app-8dd29.firebaseapp.com", projectId: "my-family-app-8dd29", storageBucket: "my-family-app-8dd29.firebasestorage.app", messagingSenderId: "505912170720", appId: "1:505912170720:web:e8a5d42e6c5cef062d1885", measurementId: "G-J0SZDCDM16" };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+
+        createApp({
+            setup() {
+                // 狀態
+                const currentTab = ref('calendar');
+                const taskSubTab = ref('shopping');
+                const syncStatus = ref('offline');
+                const isSearching = ref(false);
+                const showRecipeAdd = ref(false);
+                const showRecipeModal = ref(false);
+                
+                // 資料
+                const calendarEvents = ref([]);
+                const todos = ref([]);
+                const shoppingList = ref([]);
+                const eduList = ref([]);
+                const bookList = ref([]);
+                const recipeList = ref([]);
+                const searchResults = ref([]);
+
+                // 表單
+                const calForm = reactive({ title: '', who: '', hour: '', minute: '' });
+                const todoForm = reactive({ text: '', who: '', date: '' });
+                const shopForm = reactive({ text: '', location: '' });
+                const eduForm = reactive({ text: '' });
+                const bookForm = reactive({ searchText: '', title: '', tempCover: null, readers: [], date: new Date().toISOString().split('T')[0] });
+                const recipeForm = reactive({ title: '', content: '', videoUrl: '', type: 'main', tempImages: [], previewUrl: null });
+                const recipeInView = ref({});
+
+                // 本地儲存圖片 Key
+                const LOCAL_KEY = 'family_app_imgs_v8';
+                const localImgs = JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}');
+
+                // 啟動邏輯
+                setTimeout(() => { document.getElementById('boot-screen').style.opacity = 0; setTimeout(() => { document.getElementById('boot-screen').style.display = 'none'; document.getElementById('app').classList.remove('hidden'); }, 500); }, 1500);
+
+                // Firebase 同步
+                db.collection("familyApp").doc("sharedData").onSnapshot(doc => {
+                    if(doc.exists) {
+                        const d = doc.data();
+                        calendarEvents.value = d.calendarEvents || [];
+                        todos.value = d.todos || [];
+                        shoppingList.value = d.shoppingList || [];
+                        // 圖片合併邏輯
+                        eduList.value = (d.eduList||[]).map(i => ({...i, content: i.type==='image' && localImgs[i.id] ? localImgs[i.id] : i.content})).sort((a,b)=>new Date(b.date)-new Date(a.date));
+                        bookList.value = (d.bookList||[]).map(i => ({...i, cover: i.coverId && localImgs[i.coverId] ? localImgs[i.coverId] : i.cover})).sort((a,b)=>new Date(b.date)-new Date(a.date));
+                        recipeList.value = (d.recipeList||[]).map(i => ({...i, images: i.imgIds ? i.imgIds.map(id=>localImgs[id]||'') : i.images}));
+                        syncStatus.value = 'online';
+                    }
+                });
+
+                // 自動儲存
+                let saveTimer;
+                const saveData = () => {
+                    syncStatus.value = 'syncing';
+                    clearTimeout(saveTimer);
+                    saveTimer = setTimeout(async () => {
+                        // 簡易處理：純文字上雲端，圖片留本地 (避免 quota 爆)
+                        const cleanEdu = eduList.value.map(i => i.type==='image'?{...i, content: 'LOCAL', id: i.id || Date.now()}:i);
+                        const cleanBook = bookList.value.map(i => i.cover && i.cover.startsWith('data') ? {...i, cover: 'LOCAL', coverId: i.id} : i);
+                        // Recipe 圖片太複雜暫略，假設是 Link 為主
+                        await db.collection("familyApp").doc("sharedData").set({
+                            calendarEvents: toRaw(calendarEvents.value),
+                            todos: toRaw(todos.value),
+                            shoppingList: toRaw(shoppingList.value),
+                            eduList: cleanEdu,
+                            bookList: cleanBook,
+                            recipeList: toRaw(recipeList.value)
+                        }, {merge: true});
+                        syncStatus.value = 'online';
+                    }, 2000);
+                };
+                watch([calendarEvents, todos, shoppingList, eduList, bookList, recipeList], saveData, {deep:true});
+
+                // --- 功能邏輯 ---
+
+                // 日曆
+                const now = new Date(); const year = ref(now.getFullYear()); const month = ref(now.getMonth()+1); const selectedDate = ref(now.getDate());
+                const daysInMonth = computed(() => new Date(year.value, month.value, 0).getDate());
+                const firstDayOfMonth = computed(() => new Date(year.value, month.value-1, 1).getDay());
+                const vicHolidays = { '2026-1-1': "New Year", '2026-1-26': "Australia Day", '2026-4-3': "Good Friday", '2026-4-6': "Easter Mon", '2026-4-25': "Anzac Day", '2026-12-25': "Christmas" }; // 簡化版
+                const getHoliday = (d) => vicHolidays[`${year.value}-${month.value}-${d}`];
+                const changeMonth = (v) => { month.value+=v; if(month.value>12){month.value=1;year.value++}else if(month.value<1){month.value=12;year.value--} };
+                const selectDate = (d) => selectedDate.value = d;
+                const hasTask = (d) => calendarEvents.value.some(e => e.date === `${year.value}-${month.value}-${d}`);
+                const getSelectedDateTasks = computed(() => calendarEvents.value.filter(e => e.date === `${year.value}-${month.value}-${selectedDate.value}`).sort((a,b)=>a.time.localeCompare(b.time)));
+                const addCalendarEvent = () => { if(calForm.title) { calendarEvents.value.push({ id: Date.now(), date: `${year.value}-${month.value}-${selectedDate.value}`, ...calForm, time: (calForm.hour&&calForm.minute)?`${calForm.hour}:${calForm.minute}`:'全日' }); calForm.title=''; } };
+                const deleteTask = (t) => { if(confirm('刪除?')) calendarEvents.value = calendarEvents.value.filter(x=>x.id!==t.id); };
+
+                // 任務
+                const addShopItem = () => { if(shopForm.text) { shoppingList.value.unshift({ ...shopForm, bought: false }); shopForm.text=''; } };
+                const addTodo = () => { if(todoForm.text) { todos.value.unshift({ ...todoForm, done: false, count: 0 }); todoForm.text=''; } };
+
+                // 食譜 (Youtube & IG)
+                const recipeFilter = ref('main'); const recipeSearch = ref('');
+                const filteredRecipes = computed(() => {
+                    let r = recipeList.value.filter(x => x.type === recipeFilter.value);
+                    if(recipeSearch.value) r = r.filter(x => x.title.includes(recipeSearch.value));
+                    return r;
+                });
+                watch(() => recipeForm.videoUrl, (val) => {
+                    if(!val) return recipeForm.previewUrl = null;
+                    const yt = val.match(/(?:youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/);
+                    if(yt && yt[1].length===11) recipeForm.previewUrl = `https://img.youtube.com/vi/${yt[1]}/mqdefault.jpg`;
+                    else if(val.includes('instagram')) recipeForm.previewUrl = 'IG'; // 標記為 IG
+                });
+                const handleRecipeImages = (e) => { const f=e.target.files; for(let i=0;i<f.length;i++){ const r=new FileReader(); r.onload=ev=>recipeForm.tempImages.push(ev.target.result); r.readAsDataURL(f[i]); } };
+                const addRecipe = () => {
+                    if(recipeForm.title) {
+                        const newR = { id: Date.now(), ...recipeForm, images: [...recipeForm.tempImages] };
+                        if(!newR.images.length && recipeForm.previewUrl && recipeForm.previewUrl !== 'IG') newR.images.push(recipeForm.previewUrl);
+                        recipeList.value.unshift(newR);
+                        recipeForm.title=''; recipeForm.content=''; recipeForm.videoUrl=''; recipeForm.tempImages=[]; showRecipeAdd.value=false;
+                    }
+                };
+                const openRecipeModal = (item) => {
+                    let embed = null, ig = null;
+                    if(item.videoUrl) {
+                        const yt = item.videoUrl.match(/(?:youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/);
+                        if(yt) embed = `https://www.youtube.com/embed/${yt[1]}`;
+                        else if(item.videoUrl.includes('instagram')) ig = item.videoUrl;
+                    }
+                    recipeInView.value = { ...item, embedUrl: embed, igLink: ig };
+                    showRecipeModal.value = true;
+                };
+                const deleteRecipe = (t) => { if(confirm('刪除?')) { recipeList.value = recipeList.value.filter(x=>x.id!==t.id); showRecipeModal.value=false; } };
+
+                // 教養
+                const handleEduImage = (e) => { const f=e.target.files[0]; if(f){ const r=new FileReader(); r.onload=ev=>{ const id=Date.now(); localImgs[id]=ev.target.result; localStorage.setItem(LOCAL_KEY, JSON.stringify(localImgs)); eduList.value.unshift({type:'image', id, content: ev.target.result, date: new Date().toLocaleDateString()}); }; r.readAsDataURL(f); } };
+                const addEduNote = () => { if(eduForm.text) { eduList.value.unshift({ type:'text', content: eduForm.text, date: new Date().toLocaleDateString() }); eduForm.text=''; } };
+
+                // 閱讀 (Google Books API 修復)
+                const bookFilter = ref('all'); const localBookSearch = ref('');
+                const stats = computed(() => ({ kobe: bookList.value.filter(b=>b.readers.includes('Kobe')).length, luka: bookList.value.filter(b=>b.readers.includes('Luka')).length }));
+                const filteredBooks = computed(() => {
+                    let r = bookList.value;
+                    if(bookFilter.value !== 'all') r = r.filter(b => b.readers.includes(bookFilter.value));
+                    if(localBookSearch.value) r = r.filter(b => b.title.toLowerCase().includes(localBookSearch.value.toLowerCase()));
+                    return r;
+                });
+                const searchBooks = async () => {
+                    if(!bookForm.searchText) return;
+                    isSearching.value = true; searchResults.value = [];
+                    try {
+                        const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(bookForm.searchText)}&maxResults=10&printType=books`);
+                        const data = await res.json();
+                        if(data.items) {
+                            searchResults.value = data.items.map(i => ({
+                                id: i.id,
+                                title: i.volumeInfo.title,
+                                author: i.volumeInfo.authors ? i.volumeInfo.authors[0] : 'Unknown',
+                                cover: i.volumeInfo.imageLinks ? i.volumeInfo.imageLinks.thumbnail.replace('http:', 'https:') : null
+                            }));
+                        } else { alert('找不到書本'); }
+                    } catch(e) { alert('搜尋連線錯誤: ' + e.message); }
+                    isSearching.value = false;
+                };
+                const selectBook = (b) => { bookForm.title = b.title; bookForm.tempCover = b.cover; searchResults.value = []; bookForm.searchText = ''; };
+                const addBook = () => { if(bookForm.title) { bookList.value.unshift({ id: Date.now(), ...bookForm, readers: [...bookForm.readers] }); clearBookForm(); } };
+                const clearBookForm = () => { bookForm.title=''; bookForm.tempCover=null; bookForm.readers=[]; };
+                const toggleReader = (r) => { const idx = bookForm.readers.indexOf(r); if(idx>-1) bookForm.readers.splice(idx,1); else bookForm.readers.push(r); };
+                const deleteBook = (b) => { if(confirm('刪除?')) bookList.value = bookList.value.filter(x=>x.id!==b.id); };
+
+                return {
+                    currentTab, currentTabTitle: computed(()=>({calendar:'行程日曆', tasks:'任務中心', recipe:'私房食譜', edu:'教養筆記', book:'閱讀存摺'}[currentTab.value])),
+                    todayDate: computed(()=>new Date().toLocaleDateString('zh-TW', {month:'long', day:'numeric', weekday:'long'})),
+                    syncStatus, syncStatusText: computed(()=>syncStatus.value==='online'?'已同步':'離線'),
+                    year, month, daysInMonth, firstDayOfMonth, selectedDate, getHoliday, changeMonth, selectDate, hasTask, getSelectedDateTasks,
+                    calForm, addCalendarEvent, confirmRemoveCalEvent: deleteTask,
+                    taskSubTab, todoForm, shopForm, todos, shoppingList, addTodo, addShopItem, toggleShop: (i)=>shoppingList.value[i].bought=!shoppingList.value[i].bought, removeShop: (i)=>shoppingList.value.splice(i,1), toggleTodo: (i)=>todos.value[i].done=!todos.value[i].done, removeTodo: (i)=>todos.value.splice(i,1), incrementTodo: (t)=>t.count++,
+                    recipeFilter, recipeSearch, filteredRecipes, recipeForm, handleRecipeImages, addRecipe, showRecipeAdd, showRecipeModal, recipeInView, openRecipeModal, deleteRecipe,
+                    eduForm, eduList, addEduNote, handleEduImage, removeEdu: (i)=>eduList.value.splice(i,1),
+                    bookFilter, localBookSearch, stats, filteredBooks, bookForm, searchBooks, searchResults, isSearching, selectBook, clearBookForm, addBook, toggleReader, confirmRemoveBook: deleteBook
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
